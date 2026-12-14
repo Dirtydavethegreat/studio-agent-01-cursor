@@ -1,0 +1,196 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Synthetic task planner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { font-family: system-ui, sans-serif; color: #1d2330; background: #f4f6fa; }
+  main { max-width: 42rem; margin: 2rem auto; padding: 0 1rem; }
+  h1 { margin-bottom: 1rem; }
+  form, .card { background: #fff; border: 1px solid #d9dee8; border-radius: .5rem; padding: .75rem; }
+  form { display: flex; gap: .5rem; align-items: center; }
+  form label { flex: 1; display: flex; gap: .5rem; align-items: center; }
+  input { flex: 1; padding: .4rem .5rem; border: 1px solid #b8c0cf; border-radius: .3rem; font: inherit; }
+  button { padding: .4rem .75rem; border: 1px solid #8090ad; border-radius: .3rem; background: #eef1f7; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  [data-testid="tasks"] { display: grid; gap: .5rem; margin-top: 1rem; }
+  .card header { display: flex; justify-content: space-between; gap: .5rem; align-items: baseline; }
+  .card .row { display: flex; gap: .5rem; margin-top: .5rem; }
+  [data-testid="task-title"] { font-weight: 600; overflow-wrap: anywhere; }
+  [data-testid="task-status"] { font-size: .8rem; font-weight: 700; padding: .1rem .5rem; border-radius: 1rem; }
+  .card[data-status="OPEN"] [data-testid="task-status"] { background: #dbeafe; color: #1e3a8a; }
+  .card[data-status="DONE"] [data-testid="task-status"] { background: #dcfce7; color: #14532d; }
+  .card[data-status="DONE"] [data-testid="task-title"] { text-decoration: line-through; color: #586174; }
+  [data-testid="message"] { min-height: 1.5em; margin-top: 1rem; padding: .5rem .75rem; border-radius: .3rem; }
+  [data-message-kind="error"] { background: #fee2e2; color: #7f1d1d; }
+  [data-message-kind="success"] { background: #dcfce7; color: #14532d; }
+  [data-message-kind="info"] { background: #e5e9f2; }
+  .empty { color: #586174; }
+</style>
+<main><h1>Task planner</h1>
+<form id="create-form" novalidate>
+  <label>New task <input data-testid="new-title" autocomplete="off" maxlength="500"></label>
+  <button type="submit" data-testid="create">Create</button>
+</form>
+<p role="status" aria-live="polite" data-testid="message" data-message-kind="info" data-message-action="none" data-message-revision="0">Loading tasks…</p>
+<div data-testid="tasks" aria-label="Tasks"></div>
+</main>
+<script>
+(() => {
+  const $ = (sel) => document.querySelector(sel);
+  const listEl = $('[data-testid="tasks"]');
+  const msgEl = $('[data-testid="message"]');
+  const newTitle = $('[data-testid="new-title"]');
+  const createBtn = $('[data-testid="create"]');
+  let revision = 0;
+  let busy = 0;
+  let renderToken = 0;
+
+  // Only explicit attempts (create / edit:<id>) advance the revision.
+  function feedback(kind, action, text) {
+    revision += 1;
+    msgEl.dataset.messageKind = kind;
+    msgEl.dataset.messageAction = action;
+    msgEl.dataset.messageRevision = String(revision);
+    msgEl.textContent = text;
+  }
+
+  function info(text) {
+    msgEl.dataset.messageKind = 'info';
+    msgEl.textContent = text;
+  }
+
+  async function api(method, url, body) {
+    const res = await fetch(url, {
+      method,
+      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: 'no-store',
+    });
+    let data = null;
+    try { data = await res.json(); } catch { /* non-JSON response */ }
+    if (!res.ok) {
+      const err = new Error(data && typeof data.error === 'string' ? data.error : 'Request failed (' + res.status + ')');
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function setBusy(delta) {
+    busy += delta;
+    const disabled = busy > 0;
+    createBtn.disabled = disabled;
+    for (const el of listEl.querySelectorAll('button')) {
+      el.disabled = disabled || el.dataset.lockedByStatus === 'true';
+    }
+  }
+
+  function el(tag, attrs, text) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function render(tasks) {
+    const drafts = new Map();
+    for (const card of listEl.querySelectorAll('[data-task-id]')) {
+      const input = card.querySelector('[data-testid="edit-title"]');
+      if (input.dataset.dirty === 'true') drafts.set(card.dataset.taskId, input.value);
+    }
+    listEl.replaceChildren();
+    if (tasks.length === 0) listEl.append(el('p', { class: 'empty' }, 'No tasks yet.'));
+    for (const t of tasks) {
+      const card = el('article', { class: 'card', 'data-task-id': t.id, 'data-status': t.status });
+      const header = el('header', {});
+      header.append(el('span', { 'data-testid': 'task-title' }, t.title),
+                    el('span', { 'data-testid': 'task-status' }, t.status));
+      const edit = el('input', { 'data-testid': 'edit-title', 'aria-label': 'Edit title', maxlength: '500' });
+      edit.value = drafts.has(t.id) ? drafts.get(t.id) : t.title;
+      if (drafts.has(t.id)) edit.dataset.dirty = 'true';
+      edit.addEventListener('input', () => { edit.dataset.dirty = 'true'; });
+      edit.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(t.id, edit); });
+      const saveBtn = el('button', { type: 'button', 'data-testid': 'save' }, 'Save');
+      saveBtn.addEventListener('click', () => save(t.id, edit));
+      const completeBtn = el('button', { type: 'button', 'data-testid': 'complete' }, 'Complete');
+      completeBtn.dataset.lockedByStatus = String(t.status === 'DONE');
+      completeBtn.addEventListener('click', () => transition(t.id, 'complete'));
+      const reopenBtn = el('button', { type: 'button', 'data-testid': 'reopen' }, 'Reopen');
+      reopenBtn.dataset.lockedByStatus = String(t.status === 'OPEN');
+      reopenBtn.addEventListener('click', () => transition(t.id, 'reopen'));
+      const row = el('div', { class: 'row' });
+      row.append(edit, saveBtn, completeBtn, reopenBtn);
+      card.append(header, row);
+      listEl.append(card);
+    }
+    setBusy(0);
+  }
+
+  // Always re-read stored state after a write; drop stale responses.
+  async function refresh() {
+    const token = ++renderToken;
+    const data = await api('GET', '/api/tasks');
+    if (token === renderToken) render(data.tasks);
+  }
+
+  async function create() {
+    const title = newTitle.value;
+    if (title.trim() === '') {
+      feedback('error', 'create', 'Cannot create a task: the title must not be blank.');
+      newTitle.focus();
+      return;
+    }
+    setBusy(1);
+    try {
+      const { task } = await api('POST', '/api/tasks', { title });
+      newTitle.value = '';
+      await refresh();
+      feedback('success', 'create', 'Created task "' + task.title + '".');
+    } catch (err) {
+      feedback('error', 'create', 'Could not create the task: ' + err.message);
+    } finally {
+      setBusy(-1);
+    }
+  }
+
+  async function save(id, input) {
+    const action = 'edit:' + id;
+    const title = input.value;
+    if (title.trim() === '') {
+      feedback('error', action, 'Cannot save: the title must not be blank.');
+      input.focus();
+      return;
+    }
+    setBusy(1);
+    try {
+      const { task } = await api('PATCH', '/api/tasks/' + encodeURIComponent(id), { title });
+      input.dataset.dirty = 'false';
+      await refresh();
+      feedback('success', action, 'Saved title "' + task.title + '".');
+    } catch (err) {
+      feedback('error', action, 'Could not save the title: ' + err.message);
+    } finally {
+      setBusy(-1);
+    }
+  }
+
+  async function transition(id, kind) {
+    setBusy(1);
+    try {
+      await api('POST', '/api/tasks/' + encodeURIComponent(id) + '/' + kind, {});
+      await refresh();
+      info(kind === 'complete' ? 'Task marked DONE.' : 'Task reopened.');
+    } catch (err) {
+      feedback('error', 'edit:' + id, 'Could not update the task status: ' + err.message);
+      refresh().catch(() => {});
+    } finally {
+      setBusy(-1);
+    }
+  }
+
+  $('#create-form').addEventListener('submit', (e) => { e.preventDefault(); create(); });
+
+  refresh().then(
+    () => { if (revision === 0) info('Tasks loaded.'); },
+    (err) => { if (revision === 0) info('Could not load tasks: ' + err.message); });
+})();
+</script>
+</html>
