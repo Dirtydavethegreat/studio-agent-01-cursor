@@ -106,9 +106,23 @@ function parseUtcMillis(value) {
     return null;
   }
 
-  const utc = Date.UTC(year, month - 1, day, hour, minute, second, ms);
+  // Date.UTC maps years 0–99 onto 1900–1999. Shift by one 400-year
+  // Gregorian cycle so the calendar day is checked, then restore the year.
+  const calendarYear = year <= 99 ? year + 400 : year;
+  const utc = Date.UTC(
+    calendarYear,
+    month - 1,
+    day,
+    hour,
+    minute,
+    second,
+    ms,
+  );
   if (!Number.isSafeInteger(utc)) return null;
   const date = new Date(utc);
+  if (calendarYear !== year) date.setUTCFullYear(year);
+  const millis = date.getTime();
+  if (!Number.isSafeInteger(millis)) return null;
   if (
     date.getUTCFullYear() !== year ||
     date.getUTCMonth() !== month - 1 ||
@@ -120,7 +134,7 @@ function parseUtcMillis(value) {
   ) {
     return null;
   }
-  return utc;
+  return millis;
 }
 
 function isPlainObject(value) {

@@ -33,6 +33,24 @@ function runJson(value) {
   }
 }
 
+const oneSecondReport = {
+  counts: { completed: 1, unfinished: 0 },
+  durationMs: { min: 1000, max: 1000, mean: 1000 },
+};
+
+function assertOneSecond(year) {
+  const result = runJson([
+    {
+      id: "one",
+      start: `${year}-01-01T00:00:00Z`,
+      end: `${year}-01-01T00:00:01Z`,
+    },
+  ]);
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, "");
+  assert.deepEqual(JSON.parse(result.stdout), oneSecondReport);
+}
+
 function assertFailure(result, pattern) {
   assert.equal(result.status, 1);
   assert.equal(result.stdout, "");
@@ -125,6 +143,31 @@ describe("successful reports", () => {
     });
   });
 
+  test("accepts a one-second run in year 0001", () => {
+    assertOneSecond("0001");
+  });
+
+  test("accepts a one-second run in year 0099", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "duration-report-"));
+    const file = path.join(dir, "runs.json");
+    writeFileSync(
+      file,
+      '[{"id":"one","start":"0099-01-01T00:00:00Z","end":"0099-01-01T00:00:01Z"}]',
+    );
+    try {
+      const result = runFile(file);
+      assert.equal(result.status, 0);
+      assert.equal(result.stderr, "");
+      assert.deepEqual(JSON.parse(result.stdout), oneSecondReport);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("accepts the adjacent year 0100", () => {
+    assertOneSecond("0100");
+  });
+
   test("prints usage for --help and -h", () => {
     for (const flag of ["--help", "-h"]) {
       const result = run([flag]);
@@ -209,6 +252,19 @@ describe("invalid input", () => {
     assertFailure(
       runJson([{ id: "alpha", start, end: 5 }]),
       /invalid end timestamp 5/,
+    );
+  });
+
+  test("rejects an invalid calendar date in year 0099", () => {
+    assertFailure(
+      runJson([
+        {
+          id: "one",
+          start: "0099-02-29T00:00:00Z",
+          end: "0099-03-01T00:00:00Z",
+        },
+      ]),
+      /invalid start timestamp "0099-02-29T00:00:00Z"/,
     );
   });
 

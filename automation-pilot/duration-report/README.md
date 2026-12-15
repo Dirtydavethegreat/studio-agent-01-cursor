@@ -32,7 +32,7 @@ The file must contain a JSON array. Each element must be an object with:
 - `start`: an ISO-8601 UTC timestamp.
 - `end`: an ISO-8601 UTC timestamp, or `null` when the run is unfinished.
 
-A timestamp is `YYYY-MM-DDTHH:mm:ssZ`, with an optional fractional part of one to three digits, or the same form with `+00:00` or `-00:00` instead of `Z`. The calendar date and time must exist. Other offsets, a missing designator, date-only values, and more than three fractional digits are invalid.
+A timestamp is `YYYY-MM-DDTHH:mm:ssZ`, with an optional fractional part of one to three digits, or the same form with `+00:00` or `-00:00` instead of `Z`. The calendar date and time must exist for every four-digit year, including `0000`–`0099`. Other offsets, a missing designator, date-only values, and more than three fractional digits are invalid.
 
 `end` equal to `start` is a completed run of 0 milliseconds. `end` earlier than `start` is rejected. Other properties are ignored. The file is opened for reading only.
 
