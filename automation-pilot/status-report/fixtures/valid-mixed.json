@@ -1,0 +1,8 @@
+[
+  {"id": "alpha", "status": "READY", "note": "synthetic"},
+  {"id": "beta", "status": "RUNNING"},
+  {"id": "gamma", "status": "REVIEW"},
+  {"id": "delta", "status": "DONE"},
+  {"id": "epsilon", "status": "BLOCKED"},
+  {"id": "zeta", "status": "READY"}
+]
